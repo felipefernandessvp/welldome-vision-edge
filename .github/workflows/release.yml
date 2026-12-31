@@ -1,0 +1,90 @@
+name: release
+
+# Publica uma nova versao ao criar uma tag:  git tag v1.1.0 && git push origin v1.1.0
+# - imagem Docker  -> ghcr.io/<dono>/welldome-vision-edge:<versao> e :latest  (amd64 + arm64)
+# - instalador     -> Release do GitHub: WelldomeVision-Setup.exe (nome fixo) e WelldomeVision-Setup-<versao>.exe
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versao (ex.: 1.1.0)'
+        required: true
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  VERSION: ${{ github.event.inputs.version || github.ref_name }}
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install pytest
+      - run: python -m pytest -q tests
+
+  docker:
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: ver
+        run: echo "v=${VERSION#v}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/welldome-vision-edge
+          tags: |
+            type=raw,value=${{ steps.ver.outputs.v }}
+            type=raw,value=latest
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VISION_VERSION=${{ steps.ver.outputs.v }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  windows:
+    needs: tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: ver
+        shell: bash
+        run: echo "v=${VERSION#v}" >> "$GITHUB_OUTPUT"
+      - name: Monta o pacote (Python embutido + modelos)
+        shell: pwsh
+        run: ./installer/build-bundle.ps1 -SmokeTest
+      - name: Instala o Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+      - name: Compila o instalador
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc "/DVISION_VERSION=${{ steps.ver.outputs.v }}" "/DBUNDLE_DIR=..\dist\bundle" installer\welldome-vision.iss
+          if ($LASTEXITCODE -ne 0) { throw 'ISCC falhou' }
+          Copy-Item dist\Output\WelldomeVision-Setup.exe "dist\Output\WelldomeVision-Setup-${{ steps.ver.outputs.v }}.exe"
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.version && format('v{0}', github.event.inputs.version) || github.ref_name }}
+          files: |
+            dist/Output/WelldomeVision-Setup.exe
+            dist/Output/WelldomeVision-Setup-${{ steps.ver.outputs.v }}.exe

@@ -1,0 +1,14 @@
+﻿# Welldome Vision Edge - instalacao na oficina:  PAIR_CODE=CODIGO8 docker compose up -d
+services:
+  welldome-vision:
+    image: welldome-vision-edge
+    build: .
+    container_name: welldome-vision
+    restart: always
+    environment:
+      PAIR_CODE: ${PAIR_CODE:-}
+      WELLDOME_API: ${WELLDOME_API:-https://api.welldome.pro}
+    volumes:
+      - welldome-vision:/data
+volumes:
+  welldome-vision:

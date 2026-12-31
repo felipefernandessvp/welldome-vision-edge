@@ -1,0 +1,10 @@
+__pycache__
+*.pyc
+.pytest_cache
+_build.log
+README.md
+docker-compose.yml
+installer
+dist
+.github
+.git
